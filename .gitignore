@@ -15,4 +15,7 @@ wheels/
 !.env.example
 
 # Downloaded datasets (loaded by scripts, never committed)
-data/raw/
+data/
+
+CLAUDE.md
+docs/
