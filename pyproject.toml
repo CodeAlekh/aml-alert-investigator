@@ -1,0 +1,17 @@
+[project]
+name = "aml-alert-investigator"
+version = "0.1.0"
+description = "Multi-agent system that investigates anti-money-laundering alerts for a human analyst"
+readme = "README.md"
+authors = [
+    { name = "alekh", email = "alekh737@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+aml-alert-investigator = "aml_alert_investigator:main"
+
+[build-system]
+requires = ["uv_build>=0.11.19,<0.12.0"]
+build-backend = "uv_build"
