@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "pandas>=3.1.2",
     "pyarrow>=26.0.1",
 ]
 
@@ -21,5 +22,4 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "jupyterlab>=4.7.0",
-    "pandas>=3.1.2",
 ]

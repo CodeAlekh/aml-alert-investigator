@@ -18,23 +18,23 @@ name = "aml-alert-investigator"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "pandas" },
     { name = "pyarrow" },
 ]
 
 [package.dev-dependencies]
 dev = [
     { name = "jupyterlab" },
-    { name = "pandas" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pyarrow", specifier = ">=26.0.1" }]
+requires-dist = [
+    { name = "pandas", specifier = ">=3.1.2" },
+    { name = "pyarrow", specifier = ">=26.0.1" },
+]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "jupyterlab", specifier = ">=4.7.0" },
-    { name = "pandas", specifier = ">=3.1.2" },
-]
+dev = [{ name = "jupyterlab", specifier = ">=4.7.0" }]
 
 [[package]]
 name = "anyio"
