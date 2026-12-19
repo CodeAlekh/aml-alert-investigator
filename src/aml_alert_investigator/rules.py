@@ -42,7 +42,7 @@ def fan_out(tx: pd.DataFrame, cutoff: pd.Timestamp, hours: int = 48, min_receive
     )
     return receiver_agg[["account", "rule", "details", "as_of", "window_start"]]
 
-def rapid_movement(tx: pd.DataFrame, cutoff: pd.Timestamp, hours: int = 24, min_ratio: float = 0.9):
+def rapid_movement(tx: pd.DataFrame, cutoff: pd.Timestamp, hours: int = 24, min_ratio: float = 0.9, max_ratio: float = 1.1):
     start = cutoff - pd.Timedelta(hours=hours)
     window = tx[(tx["ts"] > start) & (tx["ts"] <= cutoff) & (tx["from_account"] != tx["to_account"])]
     today = window[window["ts"] > cutoff - pd.Timedelta("24h")]
@@ -54,7 +54,10 @@ def rapid_movement(tx: pd.DataFrame, cutoff: pd.Timestamp, hours: int = 24, min_
     money_in_agg = money_in_agg.reset_index().rename(columns={"to_account": "account", "receiving_currency": "currency"})
     money_out_agg = money_out_agg.reset_index().rename(columns={"from_account": "account", "payment_currency": "currency"})
     money_in_and_out = money_in_agg.merge(money_out_agg, on=["account", "currency"])
-    alerts = money_in_and_out[money_in_and_out['amount_out'] >= min_ratio * money_in_and_out['amount_in']]
+    alerts = money_in_and_out[
+        (money_in_and_out['amount_out'] >= min_ratio * money_in_and_out['amount_in']) &
+        ((money_in_and_out['amount_out'] <= max_ratio * money_in_and_out['amount_in']))
+    ]
     alerts = alerts.drop_duplicates("account")
     alerts['rule'] = f'RAPID_MOVEMENT_{hours}H'
     alerts['as_of'] = cutoff
@@ -67,5 +70,4 @@ def rapid_movement(tx: pd.DataFrame, cutoff: pd.Timestamp, hours: int = 24, min_
     return alerts[['account', 'rule', 'details', 'as_of', 'window_start']]
     
 
-
-RULES = [fan_in, fan_out]
+RULES = [fan_in, fan_out, rapid_movement]
