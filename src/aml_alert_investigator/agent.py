@@ -1,14 +1,18 @@
 """The investigator agent: the loop, budgets, evidence IDs and the final answer."""
 
 import json
+import logging
 from typing import Literal
 
+import anthropic
 import pandas as pd
 from anthropic import transform_schema
 from anthropic.types import MessageParam, TextBlockParam, ToolResultBlockParam
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aml_alert_investigator.tool_specs import TOOLS, describe_validation_error, run_tool
+
+log = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = (
     "You are an anti-money-laundering analyst. Investigate the alert using the tools, "
@@ -120,7 +124,7 @@ def _check_answer(text: str | None, evidence: dict) -> tuple[dict | None, list[s
     return answer.model_dump(), []
 
 
-def _result(answer: dict, evidence: dict, n_model_calls: int, n_tool_calls: int) -> dict:
+def _result(answer: dict, evidence: dict, n_model_calls: int | None, n_tool_calls: int | None) -> dict:
     return {**answer, "evidence": evidence, "n_model_calls": n_model_calls, "n_tool_calls": n_tool_calls}
 
 
@@ -129,6 +133,14 @@ def _call_key(name: str, tool_input: dict) -> str:
 
 
 def investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbose=False) -> dict:
+    try:
+        return _investigate(case, tx, accounts, alerts, client, model, verbose)
+    except Exception as e:
+        # Full traceback to the log; the one-line error stays in reasoning for counting
+        log.exception("case %s failed", case.get("case_id"))
+        return _result(_needs_human("error", f"{type(e).__name__}: {e}"), {}, None, None)
+
+def _investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbose: bool) -> dict:
     ctx = _make_ctx(case, tx, accounts, alerts)
     messages: list[MessageParam] = [
         _user_message(
@@ -143,11 +155,15 @@ def investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbo
     repair_used = False
 
     for call_no in range(MAX_CALLS):
-        response = client.messages.create(
-            model=model, max_tokens=16000, system=SYSTEM_PROMPT, tools=TOOLS,
-            output_config={"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
-            messages=messages,
-        )
+        try:
+            response = client.messages.create(
+                model=model, max_tokens=16000, system=SYSTEM_PROMPT, tools=TOOLS,
+                output_config={"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
+                messages=messages,
+            )
+        except anthropic.APIError as e:
+            answer = _needs_human("api_error", f"{type(e).__name__}: {e}")
+            return _result(answer, evidence, call_no, n_tool_calls)
 
         if verbose:
             _show(response)
