@@ -1,27 +1,41 @@
 """The investigator agent: the loop, budgets, evidence IDs and the final answer."""
 
 import json
+from typing import Literal
 
 import pandas as pd
+from anthropic import transform_schema
 from anthropic.types import MessageParam, TextBlockParam, ToolResultBlockParam
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from aml_alert_investigator.tool_specs import TOOLS, run_tool
+from aml_alert_investigator.tool_specs import TOOLS, describe_validation_error, run_tool
 
 SYSTEM_PROMPT = (
     "You are an anti-money-laundering analyst. Investigate the alert using the tools, "
-    "then recommend close, escalate or needs_human. Base every fact on tool results."
+    "then recommend close, escalate or needs_human. Base every fact on tool results. "
+    "Every successful tool result has an evidence_id (E1, E2, ...): for each key fact, cite the "
+    "evidence IDs it comes from. Cite only IDs you were given."
 )
 
-ANSWER_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "recommendation": {"type": "string", "enum": ["close", "escalate", "needs_human"]},
-        "key_facts": {"type": "array", "items": {"type": "string"}},
-        "reasoning": {"type": "string"},
-    },
-    "required": ["recommendation", "key_facts", "reasoning"],
-    "additionalProperties": False,
-}
+
+# The final answer
+class KeyFact(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fact: str = Field(description="One fact found during the investigation.")
+    evidence_ids: list[str] = Field(
+        min_length=1,
+        description="The evidence IDs (e.g. 'E2') of the tool results this fact comes from.",
+    )
+
+
+class InvestigationAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recommendation: Literal["close", "escalate", "needs_human"]
+    key_facts: list[KeyFact]
+    reasoning: str
+
+
+ANSWER_SCHEMA = transform_schema(InvestigationAnswer)
 
 OPUS_5_5 = "claude-opus-5-5"
 MAX_CALLS = 8
@@ -55,11 +69,11 @@ def _budget_note(calls_left: int) -> str:
     if calls_left == 1:
         return (
             "Budget: your next reply is your last. Give your final answer now: a tool call will "
-            "not be run. If the evidence is not enough to decide, answer 'needs_human' but do not guess."
+            "not be run. If the evidence is not enough to decide, answer 'needs_human' rather than guess."
         )
     return (
         f"Budget: {calls_left} of {MAX_CALLS} model calls left. If you cannot reach a decision "
-        "within them then, answer 'needs_human' but do not guess."
+        "within them then, answer 'needs_human' rather than guess."
     )
 
 
@@ -90,6 +104,30 @@ def _needs_human(stop_reason: str, reason: str) -> dict:
     }
 
 
+def _check_answer(text: str | None, evidence: dict) -> tuple[dict | None, list[str]]:
+    try:
+        answer = InvestigationAnswer.model_validate_json(text or "")
+    except ValidationError as e:
+        return None, [describe_validation_error(e)]
+
+    problems = []
+    for i, key_fact in enumerate(answer.key_facts):
+        unknown = [eid for eid in key_fact.evidence_ids if eid not in evidence]
+        if unknown:
+            problems.append(f"key_facts[{i}] cites {unknown}, which do not exist")
+    if problems:
+        return None, problems
+    return answer.model_dump(), []
+
+
+def _result(answer: dict, evidence: dict, n_model_calls: int, n_tool_calls: int) -> dict:
+    return {**answer, "evidence": evidence, "n_model_calls": n_model_calls, "n_tool_calls": n_tool_calls}
+
+
+def _call_key(name: str, tool_input: dict) -> str:
+    return f"{name}:{json.dumps(tool_input, sort_keys=True)}"
+
+
 def investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbose=False) -> dict:
     ctx = _make_ctx(case, tx, accounts, alerts)
     messages: list[MessageParam] = [
@@ -99,6 +137,11 @@ def investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbo
             f"You have {MAX_CALLS} model calls; several tools can be called in one reply."
         )
     ]
+    evidence: dict[str, dict] = {}
+    seen_calls: dict[str, str] = {}
+    n_tool_calls = 0
+    repair_used = False
+
     for call_no in range(MAX_CALLS):
         response = client.messages.create(
             model=model, max_tokens=16000, system=SYSTEM_PROMPT, tools=TOOLS,
@@ -109,27 +152,57 @@ def investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbo
         if verbose:
             _show(response)
 
+        calls_left = MAX_CALLS - (call_no + 1)
+
         if response.stop_reason == 'end_turn':
-            answer = next(c.text for c in response.content if c.type == 'text')
-            return {**json.loads(answer), "stop_reason": "final"}
+            text = next((c.text for c in response.content if c.type == 'text'), None)
+            answer, problems = _check_answer(text, evidence)
+            if answer is not None:
+                return _result({**answer, "stop_reason": "final"}, evidence, call_no + 1, n_tool_calls)
+
+            if repair_used or calls_left == 0:
+                answer = _needs_human("bad_answer", "invalid final answer: " + "; ".join(problems))
+                return _result(answer, evidence, call_no + 1, n_tool_calls)
+
+            # Send it back once and use one call from the budget
+            repair_used = True
+            if verbose:
+                print("Answer rejected:", problems)
+            messages.append(_assistant_message(response.content))
+            messages.append(_user_message(
+                "Your answer was rejected: " + "; ".join(problems) + ". "
+                f"Valid evidence IDs are: {', '.join(evidence) or 'none'}. "
+                "Fix these problems and give your final answer again. " + _budget_note(calls_left)
+            ))
 
         elif response.stop_reason == 'tool_use':
             messages.append(_assistant_message(response.content))
             tool_calls = [c for c in response.content if c.type == 'tool_use']
             blocks: list = []
             for tc in tool_calls:
-                tool_result = run_tool(tc.name, tc.input, ctx)
+                key = _call_key(tc.name, tc.input)
+                if key in seen_calls:
+                    tool_result = {"error": f"duplicate call: you already have this result as {seen_calls[key]}."}
+                else:
+                    n_tool_calls += 1
+                    tool_result = run_tool(tc.name, tc.input, ctx)
+                    if "error" not in tool_result:
+                        eid = f"E{len(evidence) + 1}"
+                        evidence[eid] = {"tool": tc.name, "input": tc.input, "result": tool_result}
+                        seen_calls[key] = eid
+                        tool_result = {"evidence_id": eid, **tool_result}
                 if verbose:
                     print(f"Ran tool {tc.name}({tc.input}): {len(json.dumps(tool_result))} characters")
                 blocks.append(_tool_result_block(tc.id, tool_result))
-            calls_left = MAX_CALLS - (call_no + 1)
             blocks.append(_text_block(_budget_note(calls_left)))
             if verbose:
                 print("  -->", _budget_note(calls_left))
             messages.append(_user_message(blocks))
         else:
             # max_tokens, refusal, etc
-            return _needs_human(response.stop_reason, f"model stopped with stop_reason={response.stop_reason}")
+            answer = _needs_human(response.stop_reason, f"model stopped with stop_reason={response.stop_reason}")
+            return _result(answer, evidence, call_no + 1, n_tool_calls)
 
     # Out of model calls without a final answer
-    return _needs_human("budget", f"no final answer within {MAX_CALLS} model calls")
+    answer = _needs_human("budget", f"no final answer within {MAX_CALLS} model calls")
+    return _result(answer, evidence, MAX_CALLS, n_tool_calls)
