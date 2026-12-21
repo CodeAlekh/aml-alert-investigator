@@ -63,8 +63,8 @@ def rapid_movement(tx: pd.DataFrame, cutoff: pd.Timestamp, hours: int = 24, min_
     alerts['as_of'] = cutoff
     alerts['window_start'] = start
     alerts['details'] = alerts.apply(
-        lambda r: json.dumps({"currency": r["currency"], "amount_in": r['amount_in'], "window_hours": hours,
-                              "amount_out": r["amount_out"], "ratio": round(r['amount_out']/r['amount_in'], 2)}
+        lambda r: json.dumps({"currency": r["currency"], "amount_in": round(r['amount_in'], 2), "window_hours": hours,
+                              "amount_out": round(r["amount_out"], 2), "ratio": round(r['amount_out']/r['amount_in'], 2)}
                              ), axis = 1
     )
     return alerts[['account', 'rule', 'details', 'as_of', 'window_start']]
