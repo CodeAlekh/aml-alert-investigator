@@ -42,6 +42,7 @@ class InvestigationAnswer(BaseModel):
 ANSWER_SCHEMA = transform_schema(InvestigationAnswer)
 
 OPUS_5_5 = "claude-opus-5-5"
+HAIKU_5_5 = "claude-haiku-5-5"
 MAX_CALLS = 8
 
 
@@ -91,7 +92,7 @@ def _make_ctx(case: pd.Series, tx: pd.DataFrame, accounts: pd.DataFrame, alerts:
     """Everything about this case that our code supplies and the model never chooses."""
     as_of = pd.Timestamp(case["as_of"])
     return {
-        "tx": tx[tx["ts"] <= as_of],   # no rows after as_of, even if a tool forgets its own filter
+        "tx": tx.loc[tx["ts"] <= as_of, tx.columns.drop("is_laundering", errors="ignore")],
         "accounts": accounts,
         "alerts": alerts,
         "as_of": as_of,
@@ -124,8 +125,17 @@ def _check_answer(text: str | None, evidence: dict) -> tuple[dict | None, list[s
     return answer.model_dump(), []
 
 
-def _result(answer: dict, evidence: dict, n_model_calls: int | None, n_tool_calls: int | None) -> dict:
-    return {**answer, "evidence": evidence, "n_model_calls": n_model_calls, "n_tool_calls": n_tool_calls}
+USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+def _add_usage(total: dict, usage) -> None:
+    for name in USAGE_FIELDS:
+        total[name] += getattr(usage, name, None) or 0
+
+
+def _result(answer: dict, evidence: dict, n_model_calls: int | None,
+            n_tool_calls: int | None, usage: dict | None = None) -> dict:
+    return {**answer, "evidence": evidence, "n_model_calls": n_model_calls, "n_tool_calls": n_tool_calls,
+            "usage": usage}
 
 
 def _call_key(name: str, tool_input: dict) -> str:
@@ -153,6 +163,7 @@ def _investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verb
     seen_calls: dict[str, str] = {}
     n_tool_calls = 0
     repair_used = False
+    usage = dict.fromkeys(USAGE_FIELDS, 0)
 
     for call_no in range(MAX_CALLS):
         try:
@@ -163,8 +174,9 @@ def _investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verb
             )
         except anthropic.APIError as e:
             answer = _needs_human("api_error", f"{type(e).__name__}: {e}")
-            return _result(answer, evidence, call_no, n_tool_calls)
+            return _result(answer, evidence, call_no, n_tool_calls, usage)
 
+        _add_usage(usage, response.usage)
         if verbose:
             _show(response)
 
@@ -174,11 +186,11 @@ def _investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verb
             text = next((c.text for c in response.content if c.type == 'text'), None)
             answer, problems = _check_answer(text, evidence)
             if answer is not None:
-                return _result({**answer, "stop_reason": "final"}, evidence, call_no + 1, n_tool_calls)
+                return _result({**answer, "stop_reason": "final"}, evidence, call_no + 1, n_tool_calls, usage)
 
             if repair_used or calls_left == 0:
                 answer = _needs_human("bad_answer", "invalid final answer: " + "; ".join(problems))
-                return _result(answer, evidence, call_no + 1, n_tool_calls)
+                return _result(answer, evidence, call_no + 1, n_tool_calls, usage)
 
             # Send it back once and use one call from the budget
             repair_used = True
@@ -217,8 +229,8 @@ def _investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verb
         else:
             # max_tokens, refusal, etc
             answer = _needs_human(response.stop_reason, f"model stopped with stop_reason={response.stop_reason}")
-            return _result(answer, evidence, call_no + 1, n_tool_calls)
+            return _result(answer, evidence, call_no + 1, n_tool_calls, usage)
 
     # Out of model calls without a final answer
     answer = _needs_human("budget", f"no final answer within {MAX_CALLS} model calls")
-    return _result(answer, evidence, MAX_CALLS, n_tool_calls)
+    return _result(answer, evidence, MAX_CALLS, n_tool_calls, usage)
