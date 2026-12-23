@@ -23,4 +23,5 @@ def to_usd(amounts: pd.Series, currencies: pd.Series) -> pd.Series:
     unknown = set(currencies.unique()) - set(USD_PER_UNIT)
     if unknown:
         raise ValueError(f"No exchange rate for: {sorted(unknown)}")
-    return amounts * currencies.map(USD_PER_UNIT)
+    rates = currencies.map(USD_PER_UNIT).astype(float)
+    return amounts * rates

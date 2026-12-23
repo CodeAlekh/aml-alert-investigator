@@ -2,6 +2,8 @@ import json
 
 import pandas as pd
 
+from aml_alert_investigator.currency import to_usd
+
 
 def get_counterparties(tx: pd.DataFrame, as_of, account, direction="in", recent_hours=48, limit=20) -> dict:
     as_of = pd.Timestamp(as_of)
@@ -20,39 +22,40 @@ def get_counterparties(tx: pd.DataFrame, as_of, account, direction="in", recent_
     else:
         return {"error": f"direction must be 'in' or 'out', got {direction!r}"}
     txn.columns = ['ts', 'counterparty_account', 'currency', 'amount']
+    txn['amount_usd'] = to_usd(txn['amount'], txn['currency'])
 
     # Split each payment into recent (inside the window) or before
     window_start = as_of - pd.Timedelta(hours=recent_hours)
     txn['is_recent'] = txn['ts'] > window_start
-    txn = txn.assign(recent_amount=txn['amount'].where(txn['is_recent'], 0.0))
+    txn['recent_amount_usd'] = txn['amount_usd'].where(txn['is_recent'], 0.0)
 
     txn_grp = txn.groupby('counterparty_account').agg(
         first_seen=('ts', 'min'),
         n_payments_recent=('is_recent', 'sum'),
         n_payments_total=('ts', 'count'),
-        amount_recent=('recent_amount', 'sum'),
-        currency=('currency', 'first'),
+        amount_recent_usd=('recent_amount_usd', 'sum'),
     )
     txn_grp['n_payments_before'] = txn_grp['n_payments_total'] - txn_grp['n_payments_recent']
     txn_grp['is_new'] = txn_grp['n_payments_before'] == 0
 
     # Keep only recent senders/receivers and sort by amount biggest first
-    recent = txn_grp[txn_grp['n_payments_recent'] > 0].sort_values('amount_recent', ascending=False)
+    recent = txn_grp[txn_grp['n_payments_recent'] > 0].sort_values('amount_recent_usd', ascending=False)
     top = recent.head(limit)
 
     # List of counterparties to return
-    counterparties = [
-        {
+    recent_txn = txn[txn['is_recent']]
+    counterparties = []
+    for cp, row in top.iterrows():
+        payments = recent_txn[recent_txn['counterparty_account'] == cp]
+        counterparties.append({
             "account": str(cp),
             "first_seen": row['first_seen'].isoformat(),
             "n_payments_recent": int(row['n_payments_recent']),
-            "amount_recent": round(float(row['amount_recent']), 2),
-            "currency": str(row['currency']),
+            "amount_recent_usd": round(float(row['amount_recent_usd']), 2),
+            "currencies": sorted(payments['currency'].unique()),
             "n_payments_before": int(row['n_payments_before']),
             "is_new": bool(row['is_new']),
-        }
-        for cp, row in top.iterrows()
-    ]
+        })
 
     return {
         "account": str(account),
@@ -68,10 +71,10 @@ def get_counterparties(tx: pd.DataFrame, as_of, account, direction="in", recent_
     
 
 # Count payments, total amount and distinct counterparties
-def _summarise(rows, counterparty_col, amount_col):
+def _summarise(rows, counterparty_col):
     return {
         "n_payments": int(len(rows)),
-        "amount": round(float(rows[amount_col].sum()), 2),
+        "amount_usd": round(float(rows['amount_usd'].sum()), 2),
         "n_counterparties": int(rows[counterparty_col].nunique()),
     }
 
@@ -90,10 +93,12 @@ def get_activity_baseline(tx: pd.DataFrame, as_of, account, recent_hours: int =4
 
     incoming = txn[txn['to_account'] == account]
     outgoing = txn[txn['from_account'] == account]
+    incoming['amount_usd'] = to_usd(incoming['amount_received'], incoming['receiving_currency'])
+    outgoing['amount_usd'] = to_usd(outgoing['amount_paid'], outgoing['payment_currency'])
 
     recent = {
-        "in": _summarise(incoming[incoming['ts'] > window_start], 'from_account', 'amount_received'),
-        "out": _summarise(outgoing[outgoing['ts'] > window_start], 'to_account', 'amount_paid'),
+        "in": _summarise(incoming[incoming['ts'] > window_start], 'from_account'),
+        "out": _summarise(outgoing[outgoing['ts'] > window_start], 'to_account'),
     }
 
     # Less than a day of history then just return it
@@ -111,8 +116,8 @@ def get_activity_baseline(tx: pd.DataFrame, as_of, account, recent_hours: int =4
         }
 
     baseline = {
-        "in": _summarise(incoming[incoming['ts'] <= window_start], 'from_account', 'amount_received'),
-        "out": _summarise(outgoing[outgoing['ts'] <= window_start], 'to_account', 'amount_paid'),
+        "in": _summarise(incoming[incoming['ts'] <= window_start], 'from_account'),
+        "out": _summarise(outgoing[outgoing['ts'] <= window_start], 'to_account'),
     }
 
     # Recent per day divided by baseline per day
@@ -120,7 +125,7 @@ def get_activity_baseline(tx: pd.DataFrame, as_of, account, recent_hours: int =4
     no_activity = []
     for direction in ['in', 'out']:
         ratios[direction] = {}
-        for key in ['n_payments', 'amount', 'n_counterparties']:
+        for key in ['n_payments', 'amount_usd', 'n_counterparties']:
             recent_per_day = recent[direction][key] / recent_days
             baseline_per_day = baseline[direction][key] / baseline_days
             if baseline_per_day == 0:
@@ -173,6 +178,7 @@ def get_transactions(tx: pd.DataFrame, as_of, account, direction="both", counter
         outgoing.columns = ['ts', 'counterparty', 'amount', 'currency', 'payment_format']
         parts.append(outgoing.assign(direction='out')[columns])
     rows = pd.concat(parts)
+    rows['amount_usd'] = to_usd(rows['amount'], rows['currency'])
 
     if counterparty is not None:
         rows = rows[rows['counterparty'] == counterparty]
@@ -206,6 +212,7 @@ def get_transactions(tx: pd.DataFrame, as_of, account, direction="both", counter
             "counterparty": str(row['counterparty']),
             "amount": round(float(row['amount']), 2),
             "currency": str(row['currency']),
+            "amount_usd": round(float(row['amount_usd']), 2),
             "payment_format": str(row['payment_format']),
         }
         for _, row in to_return.iterrows()
