@@ -152,8 +152,22 @@ def get_activity_baseline(tx: pd.DataFrame, as_of, account, recent_hours: int =4
     }
 
 
-def get_transactions(tx: pd.DataFrame, as_of, account, direction="both", counterparty=None, hours_back=48, limit=50) -> dict:
+def get_transactions(tx: pd.DataFrame, as_of, account, direction="both", counterparty=None, start=None, end=None,
+                     min_usd=None, max_usd=None, payment_format=None, limit=20) -> dict:
     as_of = pd.Timestamp(as_of)
+
+    period_start = as_of - pd.Timedelta(hours=48)
+    period_end = as_of
+    if start is not None:
+        period_start = pd.Timestamp(start)
+    elif end is not None:
+        period_start = tx['ts'].min()
+    if end is not None:
+        end_of_day = pd.Timestamp(end) + pd.Timedelta(hours=23, minutes=59, seconds=59)
+        period_end = min(end_of_day, as_of)   # never past the case date
+    if period_start > period_end:
+        return {"error": f"The period is empty: it starts {period_start.isoformat()} and ends {period_end.isoformat()}"}
+
     # Only past txns and no self-transfers
     txn = tx[(tx['ts'] <= as_of) & (tx['from_account'] != tx['to_account'])]
 
@@ -163,7 +177,7 @@ def get_transactions(tx: pd.DataFrame, as_of, account, direction="both", counter
     if direction not in ('in', 'out', 'both'):
         return {"error": f"direction must be 'in', 'out' or 'both', got {direction!r}"}
 
-    txn = txn[txn['ts'] > as_of - pd.Timedelta(hours=hours_back)]
+    txn = txn[(txn['ts'] >= period_start) & (txn['ts'] <= period_end)]
 
     columns = ['ts', 'direction', 'counterparty', 'amount', 'currency', 'payment_format']
     parts = []
@@ -182,6 +196,12 @@ def get_transactions(tx: pd.DataFrame, as_of, account, direction="both", counter
 
     if counterparty is not None:
         rows = rows[rows['counterparty'] == counterparty]
+    if min_usd is not None:
+        rows = rows[rows['amount_usd'] >= min_usd]
+    if max_usd is not None:
+        rows = rows[rows['amount_usd'] <= max_usd]
+    if payment_format is not None:
+        rows = rows[rows['payment_format'] == payment_format]
 
     rows = rows.sort_values('ts')
 
@@ -198,7 +218,11 @@ def get_transactions(tx: pd.DataFrame, as_of, account, direction="both", counter
     else:
         median_gap_hours = None
 
+    money_in = rows[rows['direction'] == 'in']
+    money_out = rows[rows['direction'] == 'out']
     summary = {
+        "total_in_usd": round(float(money_in['amount_usd'].sum()), 2),
+        "total_out_usd": round(float(money_out['amount_usd'].sum()), 2),
         "payment_formats": payment_formats,
         "median_gap_hours": median_gap_hours,
     }
@@ -222,9 +246,16 @@ def get_transactions(tx: pd.DataFrame, as_of, account, direction="both", counter
         "account": str(account),
         "as_of": as_of.isoformat(),
         "direction": direction,
-        "counterparty": counterparty,
-        "hours_back": int(hours_back),
+        "period_start": period_start.isoformat(),
+        "period_end": period_end.isoformat(),
+        "filters": {
+            "counterparty": counterparty,
+            "min_usd": min_usd,
+            "max_usd": max_usd,
+            "payment_format": payment_format,
+        },
         "n_total": int(len(rows)),
+        "n_shown": int(len(to_return)),
         "truncated": bool(len(rows) > limit),
         "summary": summary,
         "transactions": transactions,

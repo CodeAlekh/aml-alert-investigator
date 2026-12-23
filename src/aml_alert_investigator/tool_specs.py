@@ -14,6 +14,7 @@ from aml_alert_investigator.tools import (
 
 # Every account ID is "bank:number"
 ACCOUNT_PATTERN = r"^\d+:[0-9A-F]+$"
+DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 ACCOUNT_DESCRIPTION = "Account ID in the format 'bank:number', e.g. '11813:8024B0870'."
 
 
@@ -34,16 +35,24 @@ class GetTransactionsInput(ToolInput):
             "('bank:number'). Leave out to get all counterparties."
         ),
     )
-    hours_back: int = Field(
-        default=48,
-        ge=1,
-        le=240,
-        description=(
-            "Optional. How many hours before as_of to cover. Leave out for the default of 48. "
-            "A larger value only shows older payments when few payments match, which in "
-            "practice means together with counterparty. Without a counterparty, a busy account "
-            "still returns only its newest 50 payments; use summary and n_total for the older ones."
-        ),
+    start: str | None = Field(
+        default=None,
+        pattern=DATE_PATTERN,
+        description="Optional. First day to include, e.g. '2022-09-03'. Leave out start and end for the last 48 hours.",
+    )
+    end: str | None = Field(
+        default=None,
+        pattern=DATE_PATTERN,
+        description="Optional. Last day to include, e.g. '2022-09-05'. Leave out to search up to as_of.",
+    )
+    min_usd: float | None = Field(
+        default=None, ge=0, description="Optional. Only payments of at least this many US dollars."
+    )
+    max_usd: float | None = Field(
+        default=None, ge=0, description="Optional. Only payments of at most this many US dollars."
+    )
+    payment_format: Literal["ACH", "Bitcoin", "Cash", "Cheque", "Credit Card", "Reinvestment", "Wire"] | None = Field(
+        default=None, description="Optional. Only payments made this way."
     )
 
 class GetActivityBaselineInput(ToolInput):
@@ -126,16 +135,19 @@ TOOLS: list[ToolParam] = [
     {
         "name": "get_transactions",
         "description": (
-            "WHAT IT RETURNS: the account's individual payments in the hours before the case's "
-            "as_of time (48 hours unless hours_back is given). Each row: ts (time), direction "
-            "('in' or 'out'), counterparty, amount and currency (as actually paid or received), "
-            "amount_usd (the same amount converted to US dollars), payment_format. You get at most the "
-            "50 newest matching payments, listed oldest first. Also:\n"
-            "- n_total: how many payments matched, before the cut to 50.\n"
-            "- truncated: true if n_total is more than 50, so older payments are not listed.\n"
-            "- summary: payment_formats (count per format) and median_gap_hours (median time "
-            "between one payment and the next; null if fewer than 2 payments). The summary "
-            "covers ALL n_total payments, not only the 50 listed.\n"
+            "WHAT IT RETURNS: a search of the account's individual payments. Without dates it covers "
+            "the 48 hours before the case's as_of time; give start and end to search another "
+            "period. You can also filter by counterparty, amount in US dollars and payment format.\n"
+            "Each row: ts (time), direction ('in' or 'out'), counterparty, amount and currency (as "
+            "actually paid or received), amount_usd (the same amount converted to US dollars), "
+            "payment_format. At most the 20 newest matching payments are listed, oldest first. Also:\n"
+            "- period_start, period_end: the period actually searched. It never goes past as_of.\n"
+            "- n_total: how many payments matched. n_shown: how many are listed.\n"
+            "- truncated: true if more payments matched than are listed.\n"
+            "- summary: total_in_usd and total_out_usd (money received and sent), payment_formats "
+            "(count per format) and median_gap_hours (median time between one payment and the "
+            "next; null if fewer than 2 payments). The summary covers ALL n_total payments, not "
+            "only the listed ones.\n"
             "USE IT FOR: looking at individual payments: timing (bursts, regular intervals), "
             "repeated or round amounts, amounts just below a threshold, currencies, and the "
             "payments to or from one counterparty. Works for any account, including a "
@@ -144,16 +156,13 @@ TOOLS: list[ToolParam] = [
             "- amount_usd is an estimate made with fixed exchange rates: very close to the real "
             "value but not exact. Use it to compare or add payments in different currencies. Use "
             "amount and currency to look for round or repeated amounts.\n"
-            "- If truncated is true, the rows are a sample of the newest payments: use n_total "
-            "and summary for the full picture, and do not count rows to get totals.\n"
-            "- A larger hours_back does not show older payments on a busy account: only the "
-            "newest 50 are listed. To see the history with one counterparty, give counterparty "
-            "together with a larger hours_back.\n"
-            "- Data before history_starts does not exist, so a large hours_back early in the "
-            "data returns no more than what exists.\n"
+            "- If truncated is true, the listed rows are only the newest ones. Use n_total and "
+            "summary for the full picture, and do not count or add up the rows. Read the summary "
+            "first, and search again with narrower filters only if you need specific payments.\n"
+            "- There is no data before history_starts.\n"
             "- Payments from an account to itself are excluded.\n"
             "- If the account has no payments up to as_of, the result is an 'error' field. "
-            "A counterparty filter that matches nothing gives n_total 0."
+            "Filters that match nothing give n_total 0."
         ),
         "strict": True,
         "input_schema": transform_schema(GetTransactionsInput)
@@ -256,7 +265,7 @@ def run_tool(name: str, tool_input: dict, ctx: dict) -> dict:
         validated = INPUT_MODELS[name].model_validate(tool_input)
     except ValidationError as e:
         return {"error": f"invalid input for {name}: {describe_validation_error(e)}"}
-    # Back to a plain dict, with defaults filled in (e.g. hours_back=48)
+    # Back to a plain dict, with defaults filled in (e.g. min_usd=None)
     tool_input = validated.model_dump()
 
     try:
