@@ -18,7 +18,17 @@ SYSTEM_PROMPT = (
     "You are an anti-money-laundering analyst. Investigate the alert using the tools, "
     "then recommend close, escalate or needs_human. Base every fact on tool results. "
     "Every successful tool result has an evidence_id (E1, E2, ...): for each key fact, cite the "
-    "evidence IDs it comes from. Cite only IDs you were given."
+    "evidence IDs it comes from. Cite only IDs you were given.\n\n"
+    "An alert means a rule matched. Many ordinary accounts match, so the match alone is not "
+    "suspicious. What you find out about the payments and the accounts behind them can be.\n\n"
+    "- close: you found nothing specific that suggests laundering, or what you found has an "
+    "ordinary explanation that the evidence supports.\n"
+    "- escalate: you found specific facts that suggest laundering, and they fit it better than "
+    "any ordinary explanation.\n"
+    "- needs_human: you found specific facts that suggest laundering, but cannot tell whether "
+    "laundering or an ordinary explanation fits better, or a check you needed could not be done.\n\n"
+    "Judge only what is known at as_of. Money that has not moved on yet is not evidence either "
+    "way. In your reasoning, say what later activity would change your recommendation."
 )
 
 
@@ -74,12 +84,10 @@ def _budget_note(calls_left: int) -> str:
     if calls_left == 1:
         return (
             "Budget: your next reply is your last. Give your final answer now: a tool call will "
-            "not be run. If the evidence is not enough to decide, answer 'needs_human' rather than guess."
+            "not be run. If you cannot tell which explanation fits better, or a check you needed could "
+            "not be done, answer 'needs_human' rather than guess."
         )
-    return (
-        f"Budget: {calls_left} of {MAX_CALLS} model calls left. If you cannot reach a decision "
-        "within them then, answer 'needs_human' rather than guess."
-    )
+    return f"Budget: {calls_left} of {MAX_CALLS} model calls left."
 
 
 def _show(response):
@@ -88,13 +96,15 @@ def _show(response):
     for block in response.content:
         print(" ", block.type, "->", block.model_dump(exclude={"citations"}))
 
-def _make_ctx(case: pd.Series, tx: pd.DataFrame, accounts: pd.DataFrame, alerts: pd.DataFrame) -> dict:
+def _make_ctx(case: pd.Series, tx: pd.DataFrame, accounts: pd.DataFrame, alerts: pd.DataFrame,
+              decisions: pd.DataFrame | None = None) -> dict:
     """Everything about this case that our code supplies and the model never chooses."""
     as_of = pd.Timestamp(case["as_of"])
     return {
         "tx": tx.loc[tx["ts"] <= as_of, tx.columns.drop("is_laundering", errors="ignore")],
         "accounts": accounts,
         "alerts": alerts,
+        "decisions": decisions,
         "as_of": as_of,
         "case_id": int(case["case_id"]),
     }
@@ -142,16 +152,15 @@ def _call_key(name: str, tool_input: dict) -> str:
     return f"{name}:{json.dumps(tool_input, sort_keys=True)}"
 
 
-def investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbose=False) -> dict:
+def investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbose=False, decisions=None) -> dict:
     try:
-        return _investigate(case, tx, accounts, alerts, client, model, verbose)
+        return _investigate(case, tx, accounts, alerts, client, model, verbose, decisions)
     except Exception as e:
-        # Full traceback to the log; the one-line error stays in reasoning for counting
         log.exception("case %s failed", case.get("case_id"))
         return _result(_needs_human("error", f"{type(e).__name__}: {e}"), {}, None, None)
 
-def _investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbose: bool) -> dict:
-    ctx = _make_ctx(case, tx, accounts, alerts)
+def _investigate(case: pd.Series, tx, accounts, alerts, client, model: str, verbose: bool, decisions) -> dict:
+    ctx = _make_ctx(case, tx, accounts, alerts, decisions)
     messages: list[MessageParam] = [
         _user_message(
             f"Case {case['case_id']}: account {case['account']}, "
