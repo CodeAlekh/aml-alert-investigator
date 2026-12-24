@@ -23,6 +23,7 @@ class KeyFact(BaseModel):
 
 OPUS_5_5 = "claude-opus-5-5"
 HAIKU_5_5 = "claude-haiku-5-5"
+SONNET_5_6 = "claude-sonnet-5-6"
 
 
 # Message helpers

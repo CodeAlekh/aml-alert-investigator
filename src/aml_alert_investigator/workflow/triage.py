@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from aml_alert_investigator.agents.challenger import challenge
-from aml_alert_investigator.workflow.decisions import DECISIONS_PATH, record_decision
+from aml_alert_investigator.workflow.decisions import DECISIONS_PATH, load_decisions, record_decision
 from aml_alert_investigator.agents.investigator import investigate
 
 
@@ -33,10 +33,12 @@ class CaseState(TypedDict, total=False):
     human_decision: dict
 
 
-def investigate_case(state: CaseState, cases_by_id: pd.DataFrame, resources: Resources) -> dict:
+def investigate_case(state: CaseState, cases_by_id: pd.DataFrame, resources: Resources, decisions_path: Path) -> dict:
     case = cases_by_id.loc[state["case_id"]]
     r = resources
-    return {"result": investigate(case, r.tx, r.accounts, r.alerts, r.client, r.model)}
+    # Read again for every case: a person may have decided another case since the server started
+    decisions = load_decisions(decisions_path)
+    return {"result": investigate(case, r.tx, r.accounts, r.alerts, r.client, r.model, decisions=decisions)}
 
 
 # The route: returns the name of the next step
@@ -46,10 +48,11 @@ def after_investigation(state: CaseState) -> str:
     return "human_review"
 
 
-def challenge_close(state: CaseState, cases_by_id: pd.DataFrame, resources: Resources) -> dict:
+def challenge_close(state: CaseState, cases_by_id: pd.DataFrame, resources: Resources, decisions_path: Path) -> dict:
     case = cases_by_id.loc[state["case_id"]]
     r = resources
-    return {"challenge": challenge(case, state["result"], r.tx, r.accounts, r.alerts, r.client, r.model)}
+    decisions = load_decisions(decisions_path)
+    return {"challenge": challenge(case, state["result"], r.tx, r.accounts, r.alerts, r.client, r.model, decisions=decisions)}
 
 
 def human_review(state: CaseState) -> dict:
@@ -90,8 +93,8 @@ def build_workflow(cases: pd.DataFrame, resources: Resources, checkpointer, deci
     cases_by_id = cases.set_index("case_id", drop=False)
 
     graph = StateGraph(CaseState)
-    graph.add_node("investigate", partial(investigate_case, cases_by_id=cases_by_id, resources=resources))
-    graph.add_node("challenge", partial(challenge_close, cases_by_id=cases_by_id, resources=resources))
+    graph.add_node("investigate", partial(investigate_case, cases_by_id=cases_by_id, resources=resources, decisions_path=decisions_path))
+    graph.add_node("challenge", partial(challenge_close, cases_by_id=cases_by_id, resources=resources, decisions_path=decisions_path))
     graph.add_node("human_review", human_review)
     graph.add_node("save_decision", partial(save_decision, cases_by_id=cases_by_id, decisions_path=decisions_path))
 
