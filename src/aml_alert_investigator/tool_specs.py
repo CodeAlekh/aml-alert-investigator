@@ -311,6 +311,18 @@ TOOLS: list[ToolParam] = [
 
 TOOLS_BY_NAME = {tool["name"]: tool for tool in TOOLS}
 
+GET_EVIDENCE: ToolParam = {
+    "name": "get_evidence",
+    "description": "Returns the full tool result behind an evidence ID cited in the colleague's report.",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"evidence_id": {"type": "string", "description": "For example 'E3'."}},
+        "required": ["evidence_id"],
+        "additionalProperties": False,
+    },
+}
+
 # The real function behind each tool. Our code adds what the model must never choose (the data,
 # as_of, case_id); **tool_input adds the fields the model chose, e.g. account="...", direction="in".
 TOOL_FUNCS = {

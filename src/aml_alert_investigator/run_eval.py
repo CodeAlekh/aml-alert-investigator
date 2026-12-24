@@ -16,8 +16,9 @@ from pathlib import Path
 import anthropic
 import pandas as pd
 
-from aml_alert_investigator.agent import HAIKU_5_5, investigate
+from aml_alert_investigator.agent import HAIKU_5_5
 from aml_alert_investigator.data import PROCESSED_DIR, ROOT, load_accounts, load_transactions
+from aml_alert_investigator.investigator import investigate
 
 RESULTS_DIR = ROOT / "data" / "results"
 # Failures outside the agent
