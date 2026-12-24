@@ -1,11 +1,11 @@
 """Build alerts, cases and the answer key, and save them to data/processed/.
 
-Run: uv run python -m aml_alert_investigator.build_cases
+Run: uv run python -m aml_alert_investigator.detection.build_cases
 """
 
-from aml_alert_investigator.answer_key import build_answer_key
-from aml_alert_investigator.data import PROCESSED_DIR, load_transactions
-from aml_alert_investigator.replay import build_data_tables
+from aml_alert_investigator.detection.answer_key import build_answer_key
+from aml_alert_investigator.data.loading import PROCESSED_DIR, load_transactions
+from aml_alert_investigator.detection.replay import build_data_tables
 
 
 def main() -> None:

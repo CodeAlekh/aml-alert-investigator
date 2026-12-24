@@ -4,7 +4,7 @@ from anthropic import transform_schema
 from anthropic.types import ToolParam
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from aml_alert_investigator.tools import (
+from aml_alert_investigator.agents.tools import (
     follow_money,
     get_account_profile,
     get_daily_activity,

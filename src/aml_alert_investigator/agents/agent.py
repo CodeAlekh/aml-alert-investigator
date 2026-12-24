@@ -8,7 +8,7 @@ from anthropic import transform_schema
 from anthropic.types import MessageParam, TextBlockParam, ToolResultBlockParam
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from aml_alert_investigator.tool_specs import GET_EVIDENCE, TOOLS, describe_validation_error, run_tool
+from aml_alert_investigator.agents.tool_specs import GET_EVIDENCE, TOOLS, describe_validation_error, run_tool
 
 
 # Part of a final answer

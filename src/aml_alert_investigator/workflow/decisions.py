@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from aml_alert_investigator.data import PROCESSED_DIR
+from aml_alert_investigator.data.loading import PROCESSED_DIR
 
 DECISIONS_PATH = PROCESSED_DIR / "decisions.jsonl"
 COLUMNS = ["case_id", "account", "decision", "reason", "decided_by", "decided_at"]

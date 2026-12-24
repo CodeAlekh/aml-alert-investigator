@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from aml_alert_investigator.rules import RULES
+from aml_alert_investigator.detection.rules import RULES
 
 CASE_OPEN_DAYS = 3
 

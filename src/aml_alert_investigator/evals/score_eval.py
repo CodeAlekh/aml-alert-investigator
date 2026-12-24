@@ -1,6 +1,6 @@
 """Score a run against the answer key.
 
-To run: uv run python -m aml_alert_investigator.score_eval --split tune --label v1
+To run: uv run python -m aml_alert_investigator.evals.score_eval --split tune --label v1
 """
 
 import argparse
@@ -9,8 +9,8 @@ import re
 
 import pandas as pd
 
-from aml_alert_investigator.data import PROCESSED_DIR
-from aml_alert_investigator.run_eval import RESULTS_DIR
+from aml_alert_investigator.data.loading import PROCESSED_DIR
+from aml_alert_investigator.evals.run_eval import RESULTS_DIR
 
 DATETIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 

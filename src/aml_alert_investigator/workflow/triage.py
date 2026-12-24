@@ -8,9 +8,9 @@ import pandas as pd
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from aml_alert_investigator.challenger import challenge
-from aml_alert_investigator.decisions import DECISIONS_PATH, record_decision
-from aml_alert_investigator.investigator import investigate
+from aml_alert_investigator.agents.challenger import challenge
+from aml_alert_investigator.workflow.decisions import DECISIONS_PATH, record_decision
+from aml_alert_investigator.agents.investigator import investigate
 
 
 # What every agent needs

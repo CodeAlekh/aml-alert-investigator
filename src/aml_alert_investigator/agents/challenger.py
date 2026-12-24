@@ -7,7 +7,7 @@ from typing import Literal
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from aml_alert_investigator.agent import KeyFact, make_ctx, run_agent
+from aml_alert_investigator.agents.agent import KeyFact, make_ctx, run_agent
 
 log = logging.getLogger(__name__)
 

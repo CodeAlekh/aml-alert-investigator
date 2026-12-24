@@ -1,6 +1,6 @@
 """Run the agent over an eval set and save one result per case.
 
-To run: uv run --env-file .env python -m aml_alert_investigator.run_eval --split tune --label haiku-v1 --workers 4
+To run: uv run --env-file .env python -m aml_alert_investigator.evals.run_eval --split tune --label haiku-v1 --workers 4
 
 Use split = 'tune' or 'eval' to run tune and eval set respectively
 
@@ -16,9 +16,9 @@ from pathlib import Path
 import anthropic
 import pandas as pd
 
-from aml_alert_investigator.agent import HAIKU_5_5
-from aml_alert_investigator.data import PROCESSED_DIR, ROOT, load_accounts, load_transactions
-from aml_alert_investigator.investigator import investigate
+from aml_alert_investigator.agents.agent import HAIKU_5_5
+from aml_alert_investigator.data.loading import PROCESSED_DIR, ROOT, load_accounts, load_transactions
+from aml_alert_investigator.agents.investigator import investigate
 
 RESULTS_DIR = ROOT / "data" / "results"
 # Failures outside the agent

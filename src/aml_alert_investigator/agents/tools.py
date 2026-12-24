@@ -2,7 +2,7 @@ import json
 
 import pandas as pd
 
-from aml_alert_investigator.currency import to_usd
+from aml_alert_investigator.data.currency import to_usd
 
 
 def get_counterparties(tx: pd.DataFrame, as_of, account, direction="in", recent_hours=48, limit=20) -> dict:

@@ -1,12 +1,12 @@
 """Build the tune and test sets for the evals, and save them to data/processed/.
 
-To run: uv run python -m aml_alert_investigator.eval_sets
+To run: uv run python -m aml_alert_investigator.evals.eval_sets
 
 """
 
 import pandas as pd
 
-from aml_alert_investigator.data import PROCESSED_DIR
+from aml_alert_investigator.data.loading import PROCESSED_DIR
 
 SEED = 42
 FIRST_DAY, LAST_DAY = "2022-09-04", "2022-09-10"

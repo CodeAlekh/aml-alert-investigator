@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 RAW_DIR = ROOT / "data" / "raw" / "amlworld"
 PROCESSED_DIR = ROOT / "data" / "processed"
 TXNS = RAW_DIR / "HI-Small_Trans.csv"
