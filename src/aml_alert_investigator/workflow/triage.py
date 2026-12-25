@@ -36,12 +36,10 @@ class CaseState(TypedDict, total=False):
 def investigate_case(state: CaseState, cases_by_id: pd.DataFrame, resources: Resources, decisions_path: Path) -> dict:
     case = cases_by_id.loc[state["case_id"]]
     r = resources
-    # Read again for every case: a person may have decided another case since the server started
     decisions = load_decisions(decisions_path)
     return {"result": investigate(case, r.tx, r.accounts, r.alerts, r.client, r.model, decisions=decisions)}
 
 
-# The route: returns the name of the next step
 def after_investigation(state: CaseState) -> str:
     if state["result"]["recommendation"] == "close":
         return "challenge"
@@ -56,21 +54,7 @@ def challenge_close(state: CaseState, cases_by_id: pd.DataFrame, resources: Reso
 
 
 def human_review(state: CaseState) -> dict:
-    result = state["result"]
-    challenger_view = state.get("challenge")   # None when the investigator did not recommend close
-    if challenger_view is not None:
-        challenger_view = {
-            "verdict": challenger_view["verdict"],
-            "key_facts": challenger_view["key_facts"],
-            "reasoning": challenger_view["reasoning"],
-        }
-    answer = interrupt({
-        "case_id": state["case_id"],
-        "recommendation": result["recommendation"],
-        "key_facts": result["key_facts"],
-        "reasoning": result["reasoning"],
-        "challenge": challenger_view,
-    })
+    answer = interrupt("Waiting for a person to close or escalate")
     return {"human_decision": answer}
 
 
@@ -83,7 +67,7 @@ def save_decision(state: CaseState, cases_by_id: pd.DataFrame, decisions_path: P
         decision=answer["decision"],
         reason=answer["reason"],
         decided_by=answer["decided_by"],
-        decided_at=case["as_of"],   # the simulated date, not today's
+        decided_at=case["as_of"],
         path=decisions_path,
     )
     return {}
