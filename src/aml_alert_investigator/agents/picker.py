@@ -4,17 +4,14 @@ list_linked_accounts() is plain code: it looks up the accounts that the agent ch
 """
 
 import json
-import logging
 
 import pandas as pd
 from anthropic import transform_schema
 from pydantic import BaseModel, ConfigDict, Field
 
 from aml_alert_investigator.agents.agent import make_ctx
-from aml_alert_investigator.agents.linked_account import case_report
+from aml_alert_investigator.agents.linked_account_agent import case_report
 from aml_alert_investigator.data.currency import to_usd
-
-log = logging.getLogger(__name__)
 
 MAX_LISTED = 15   # in each direction
 MAX_PICKS = 5
@@ -39,7 +36,7 @@ Things that can help you judge. None is a reason by itself:
 
 For each choice, explain how it relates to the suspicion in this case. Choose fewer than {MAX_PICKS} if fewer matter.
 
-Also give one question for your colleague. They can see payments, who owns each account and earlier alerts. They cannot see names, invoices, line of business or the purpose of a payment. Ask one short question that payments or ownership can answer."""
+Also give one question for your colleague. They can see payments, who owns each account and earlier alerts. They cannot see names, invoices, line of business or the purpose of a payment. Ask one short question about this account: its owner or its direct payments. Do not ask them to trace other accounts."""
 
 
 class Pick(BaseModel):
@@ -56,18 +53,6 @@ class PickAnswer(BaseModel):
 
 def pick_accounts(case: pd.Series, state: dict, tx, accounts, alerts, client, model: str) -> dict:
     """state means what the workflow saved for this case (result, challenge, human_decision)."""
-    try:
-        return _pick(case, state, tx, accounts, alerts, client, model)
-    except Exception as e:
-        log.exception("picking accounts failed for case %s", case.get("case_id"))
-        return _failed("error", f"{type(e).__name__}: {e}")
-
-
-def _failed(stop_reason: str, problem: str) -> dict:
-    return {"picks": [], "stop_reason": stop_reason, "problem": problem}
-
-
-def _pick(case: pd.Series, state: dict, tx, accounts, alerts, client, model: str) -> dict:
     ctx = make_ctx(case, tx, accounts, alerts)
     linked = list_linked_accounts(ctx["tx"], accounts, alerts, ctx["as_of"], case["account"])
 
@@ -95,10 +80,10 @@ def _pick(case: pd.Series, state: dict, tx, accounts, alerts, client, model: str
             picks.append(pick.model_dump())
             allowed.remove(pick.account)
     if not picks:
-        return _failed("bad_answer", "none of the chosen accounts is on the list")
+        raise RuntimeError("none of the chosen accounts is on the list")
 
     evidence = {"P1": {"tool": "list_linked_accounts", "input": {"account": case["account"]}, "result": linked}}
-    return {"picks": picks, "stop_reason": "final", "problem": None, "evidence": evidence}
+    return {"picks": picks, "evidence": evidence}
 
 
 def list_linked_accounts(tx: pd.DataFrame, accounts: pd.DataFrame, alerts: pd.DataFrame, as_of, account: str) -> dict:

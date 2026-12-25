@@ -1,7 +1,6 @@
 """ Works out one linked account's part in an escalated case."""
 
 import json
-import logging
 from typing import Literal
 
 import pandas as pd
@@ -9,8 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aml_alert_investigator.agents.agent import KeyFact, make_ctx, run_agent
 from aml_alert_investigator.agents.tools import get_transactions
-
-log = logging.getLogger(__name__)
 
 MAX_CALLS = 6
 IF_UNSURE = "If the facts fit more than one role, answer 'unclear' and say in unknowns what is missing."
@@ -56,17 +53,6 @@ class LinkedAccountAnswer(BaseModel):
     role: Literal["source", "pass_through", "destination", "unrelated", "unclear"]
 
 
-def _failed(stop_reason: str, problem: str) -> dict:
-    return {
-        "key_facts": [],
-        "unknowns": [f"This account was not investigated: {problem}"],
-        "innocent_explanation": "",
-        "reasoning": "",
-        "role": "unclear",
-        "stop_reason": stop_reason,
-    }
-
-
 def case_report(state: dict) -> dict:
     """What triage found and why a person escalated it, without the long evidence."""
     report = {
@@ -80,9 +66,9 @@ def case_report(state: dict) -> dict:
 
 
 def investigate_linked_account(
-    linked_account: str,
-    reason: str,
-    question: str,
+    linked_account: str, # the account to investigate
+    reason: str, # why the Pick agent chose it
+    question: str, # what the Pick agent wants to know
     case: pd.Series,
     state: dict,
     tx,
@@ -94,28 +80,6 @@ def investigate_linked_account(
     decisions=None
 ) -> dict:
     """state means what the workflow saved for this case (result, challenge, human_decision)."""
-    try:
-        answer = _investigate(linked_account, reason, question, case, state, tx, accounts, alerts, client, model, id_prefix, decisions)
-    except Exception as e:
-        log.exception("linked account %s failed", linked_account)
-        answer = _failed("error", f"{type(e).__name__}: {e}")
-    return {"account": linked_account, **answer}
-
-
-def _investigate(
-    linked_account: str, # The account to investigate
-    reason: str, # why the Pick agent chose it
-    question: str, # what the Pick agent wants to know
-    case: pd.Series,
-    state: dict,
-    tx,
-    accounts,
-    alerts,
-    client,
-    model: str,
-    id_prefix: str,
-    decisions
-) -> dict:
     ctx = make_ctx(case, tx, accounts, alerts, decisions)
 
     first_day = ctx["tx"]["ts"].min().strftime("%Y-%m-%d")
@@ -146,11 +110,10 @@ def _investigate(
         id_prefix=id_prefix, earlier_evidence={**case_evidence, **payments_evidence},
     )
     if run["answer"] is None:
-        answer = _failed(run["stop_reason"], run["problem"])
-    else:
-        answer = {**run["answer"], "stop_reason": "final"}
+        raise RuntimeError(f"linked account {linked_account} was not investigated: {run['problem']}")
     return {
-        **answer,
+        "account": linked_account,
+        **run["answer"],
         "evidence": {**payments_evidence, **run["evidence"]},
         "n_model_calls": run["n_model_calls"],
         "n_tool_calls": run["n_tool_calls"],
